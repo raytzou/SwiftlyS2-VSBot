@@ -59,7 +59,7 @@ namespace VSBot.Services
 
             _modelInfos = new();
 
-            using var csv = CsvReader.FromFile(modelInfoFile);
+            using var csv = CsvReader.FromFile(modelInfoFile, new CsvReaderOptions { CommentPrefix = '#' });
 
             while (csv.Read())
             {
