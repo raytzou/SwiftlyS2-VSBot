@@ -186,35 +186,7 @@ namespace VSBot.UI
                     Close(player.PlayerID);
                     return;
                 case "models_reset":
-                    var playerCache = _playerDataService.GetPlayerCache(player.SteamID);
-
-                    if (playerCache is null)
-                    {
-                        if (_playerDataService.GetPlayerCacheState(player.SteamID) == PlayerCacheState.Loading)
-                        {
-                            player.SendChat("Your data is still loading, please try again later.");
-                            return;
-                        }
-
-                        player.SendChat("Cannot set the model, please reconnect to the server!");
-                        _logger.LogError("Player cache is null, SteamID: {steamId}", player.SteamID);
-                        return;
-                    }
-
-                    playerCache.SelectedModelName = null;
-                    _playerDataService.UpdatePlayerCache(playerCache);
-                    var defaultModelPath = _modelService.GetDefaultModelPath(player.SteamID);
-                    if (!player.IsAlive || string.IsNullOrEmpty(defaultModelPath))
-                    {
-                        player.SendChat("Your model will be reset on your next spawn.");
-                        return;
-                    }
-
-                    _modelService.SetPlayerModelByPath(player, defaultModelPath, (currentPlayer, applied) =>
-                        currentPlayer.SendChat(applied
-                            ? "Your model has been reset to default."
-                            : "Your model will be reset on your next spawn."));
-
+                    ResetModel(player);
                     return;
                 case "models_previous":
                     if (state.Page > 0) state.Page--;
@@ -232,6 +204,38 @@ namespace VSBot.UI
             }
 
             Render(player.PlayerID, state);
+        }
+
+        private void ResetModel(IPlayer player)
+        {
+            var playerCache = _playerDataService.GetPlayerCache(player.SteamID);
+
+            if (playerCache is null)
+            {
+                if (_playerDataService.GetPlayerCacheState(player.SteamID) == PlayerCacheState.Loading)
+                {
+                    player.SendChat("Your data is still loading, please try again later.");
+                    return;
+                }
+
+                player.SendChat("Cannot set the model, please reconnect to the server!");
+                _logger.LogError("Player cache is null, SteamID: {steamId}", player.SteamID);
+                return;
+            }
+
+            playerCache.SelectedModelName = null;
+            _playerDataService.UpdatePlayerCache(playerCache);
+            var defaultModelPath = _modelService.GetDefaultModelPath(player.SteamID);
+            if (!player.IsAlive || string.IsNullOrEmpty(defaultModelPath))
+            {
+                player.SendChat("Your model will be reset on your next spawn.");
+                return;
+            }
+
+            _modelService.SetPlayerModelByPath(player, defaultModelPath, (currentPlayer, applied) =>
+                currentPlayer.SendChat(applied
+                    ? "Your model has been reset to default."
+                    : "Your model will be reset on your next spawn."));
         }
 
         private static bool TrySelectSlot(string buttonId, ModelSelectViewState state)
