@@ -103,7 +103,6 @@ namespace VSBot.Modules
             var bots = _core.PlayerManager.GetBots().Where(bot => bot.IsValid).ToList();
             var rules = _core.EntitySystem.GetGameRules();
             var teamCount = rules is null ? -1 : batch.Team == Team.CT ? rules.NumCT : rules.NumTerrorist;
-            var retainedTeamCount = _core.PlayerManager.GetAllValidPlayers().Count(p => p.Controller.TeamNum == (byte)batch.Team);
 
             string? failure = null;
             if (batch.OldSessions.Any(id => _core.PlayerManager.GetPlayerFromSessionId(id) is not null))
@@ -111,13 +110,15 @@ namespace VSBot.Modules
             else if (bots.Count != batch.SpecialSessions.Count || batch.SpecialSessions.Any(pair =>
                          !bots.Any(bot => bot.SessionId == pair.Key && bot.Name == pair.Value)))
                 failure = "retained special sessions changed or unexpected bots appeared";
-            else if (rules is null || teamCount != retainedTeamCount)
-                failure = "native team count has not converged with connected players";
+            else if (rules is null)
+                failure = "game rules are unavailable";
             else if (Math.Max(_core.PlayerManager.PlayerCount, _core.PlayerManager.GetAllPlayers().Count())
                      + batch.Names.Length > _core.PlayerManager.MaxPlayers)
                 failure = "not enough client capacity";
             else
             {
+                // Native team counters can differ from the managed player list after disconnect
+                // (observed 4 vs 3). Use the engine count for capacity, not as a readiness equality.
                 var capacity = batch.Team == Team.CT
                     ? Math.Min(rules.SpawnPointCount_CT, rules.MaxNumCTs)
                     : Math.Min(rules.SpawnPointCount_Terrorist, rules.MaxNumTerrorists);
