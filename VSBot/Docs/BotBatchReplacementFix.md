@@ -4,7 +4,7 @@
 - 分支：`fix/bot-batch-replacement`
 - 基準：`main` / `875079b`
 - 相關規格：`BotBatchReplacementSpec.md`
-- 狀態：首版 8311e72 已在使用者本機實測失敗；00a8726 修正本次退化，等待新一輪 CS2 實測。
+- 狀態：首版 8311e72 已在使用者本機實測失敗；00a8726 修正自動補 Bot 退化；20:27:23 實測發現嚴格計數檢查誤擋補入，a531777 已修正，等待再次實測。
 
 ## 問題與修正
 
@@ -16,7 +16,7 @@
 
 1. 全部舊 session 已從 PlayerManager 移除。
 2. 剩下的 Bot 恰好為原來三隻特殊 Bot，session 與名稱皆符合；無非預期自動補入的 Bot。
-3. 原生隊伍人數與有效玩家的隊伍人數一致。
+3. GameRules 可用。原生隊伍人數僅用於容量計算，不要求與 managed 玩家清單計數相等。
 4. client 與原生隊伍容量足以容納目標數量。此流程沿用既有 Warmup／RoundEnd 的 mp_randomspawn=0，容量採 SpawnPointCount 與 MaxNum 的較小值。
 
 符合後透過 ConVar API 同步確認 quota 為保留 Bot 數，接著送出具名 bot_add。ExecuteCommand 對應 ServerCommand 命令緩衝；工作保留到下一次世界更新，再核對每個指定名稱各一隻且在目標隊伍、特殊 session、總數與 quota，不能把剛送出命令後的即時數量當作結果。不再額外呼叫一個內含排程的 FillNormalBot。Warmup 共用此流程，沒有舊普通 Bot 時直接排程檢查。
@@ -54,7 +54,9 @@ IsDebug=true 時，在 remove／check／added 三個階段輸出 LogInformation�
 | `8311e72` | 以原生離線通知協調換批，調整 quota 時機、驗證 session／容量、整合 Warmup 並加上有條件的診斷。 |
 | `fb7563c` | 首版文件與測試紀錄；其 17 項替身測試未涵蓋引擎自動補入空窗及命令緩衝，未能抓到本次退化。 |
 | `00a8726` | 原生離線通知內同步縮減 quota，補入後延後驗證名稱／隊伍／特殊 session／總數／quota，保留工作直到驗證。 |
-| 本次 docs commit | 更新本機失敗證據、61 項斷言結果與回歸步驟。 |
+| `7704d8f` | 更新 18:10 本機失敗證據與 61 項斷言結果。 |
+| `a531777` | 移除原生／managed 計數必須相等的誤擋條件；保留原生容量與 Session 驗證。 |
+| 本次 docs commit | 記錄 20:27 本機 log、原因與 62 項斷言結果。 |
 
 ## 18:10:08 本機實測失敗與修正依據
 
@@ -82,3 +84,13 @@ IsDebug=true 時，在 remove／check／added 三個階段輸出 LogInformation�
 通過條件是每次都恢復 40+3 且無異常踢除，不是只要 server 沒有 crash。這次未變更正式 server 檔案、cfg 或部署插件。
 
 本次回歸請重新載入修正版後開新地圖，避免沿用上一版已污染的 Bot 隊伍與配額。至少確認第二、第三回合：40 隻普通 Bot 全部是當前難度的指定名稱、只在任務敵方隊伍、三隻特殊 Bot 保留，bot_quota=43。不能只以總數為 43 判定成功。
+
+## 20:27:23 本機實測：第二回合只有特殊 Bot
+
+20:28:42 log 明確記錄：`Bot replacement aborted: native team count has not converged with connected players; pending=0, bots=3, nativeTeam=4, quota=3.` 40 隻舊普通 Bot 已踢除，quota 已降為 3，沒有重現上一版補出非指定 Bot 的情況。這次是插件自己的相等檢查阻止具名補入，不是 log 顯示 bot_add 執行失敗。
+
+原生計數 4 與 managed 有效隊伍玩家數不相等的內部原因，這份 log 無法單獨確定；不再把相等視為清理完成的必要條件。舊 session 必須全部移除、三隻特殊 Bot session 必須保持、沒有非預期 Bot，以及 client／原生隊伍剩餘容量檢查都保留。容量仍使用原生計數計算，因此不是忽略引擎的人數上限。
+
+新增以 nativeTeam=4、managed=3 重現的測試：容量足夠時應建立 40 隻指定 Bot；另測 nativeTeam=11、容量=50 時不可再補 40。累計 62 項斷言通過，Verify.exe exit code 0；本次編譯正常退出，0 errors、14 個既有警告。沒有新增等待、輪詢或重試。
+
+請重新載入本分支並開新地圖，維持 43／50；先測第一回合結束到第二回合，確認恢復 40 普通 + 3 特殊且普通 Bot 都在敵方、難度名稱正確，再連續測第三至第五回合與快速 !slay。此次實際 CS2 結果仍待使用者確認。

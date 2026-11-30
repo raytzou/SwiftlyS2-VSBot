@@ -3,7 +3,7 @@
 - 日期：2026-11-30
 - 分支：`fix/bot-batch-replacement`
 - 基準：最新 `main` / `origin/main`，`875079b`
-- 狀態：首版在本機實測失敗，已依 18:10:08 log 修正配額空窗與命令驗證時機；本次回歸待使用者實測。實作紀錄見 BotBatchReplacementFix.md。
+- 狀態：首版在本機實測失敗，已依 18:10:08 log 修正配額空窗與命令驗證時機；20:27:23 實測再發現原生計數相等檢查誤擋補入，已移除，待再次回歸。實作紀錄見 BotBatchReplacementFix.md。
 - 正式環境證據：`2026-11-30_16-43-40.log`，BotQuota=43、SpawnPointCount=50。
 
 ## 目的與已知問題
@@ -46,13 +46,13 @@
 
 - 只移除待離線集合內的 SessionId。非本批的 Bot、特殊 Bot、重複通知不會推進工作。
 - 每次有效通知後，立即透過 `_core.ConVar.Find<int>("bot_quota")!.Value` 更新配額；不可使用會排入命令緩衝的 ExecuteCommand。最後一個通知再排程 TryCompleteNormalBotReplacement。
-- 核對 SwiftlyS2 v1.5.1 後確認 Core 通知在原生 ClientDisconnect 返回後發送，而 Swiftly session 在通知返回後才移除。因此 callback 仍需離開通知堆疊，於下一次世界更新檢查 session 與原生隊伍計數；不在通知內直接新增 Bot。
+- 核對 SwiftlyS2 v1.5.1 後確認 Core 通知在原生 ClientDisconnect 返回後發送，而 Swiftly session 在通知返回後才移除。因此 callback 仍需離開通知堆疊，於下一次世界更新檢查 session 與原生隊伍容量；不在通知內直接新增 Bot。
 - ClearBotResources 保持資源清理語意，不能把換批通知藏在其中，因為 RespawnBot 也會呼叫它。
 
 ### BotModule.TryCompleteNormalBotReplacement()
 
 - 透過現有 NextMapWorldUpdate 排程，並確認工作仍是原來那一筆；清理後新工作的 callback 不得被舊 callback 誤執行。
-- 檢查舊 session 已不存在或失效，且有效普通 Bot 清單已沒有上一批；確認三隻特殊 Bot 各一隻且 session 未被替換。
+- 檢查舊 session 已不存在或失效，且有效普通 Bot 清單已沒有上一批；確認三隻特殊 Bot 各一隻且 session 未被替換。原生隊伍計數不要求與 managed 玩家數相等；只用於計算剩餘容量。
 - 已核對 SwiftlyS2 1.5.1 的 session 移除與原生離線次序，詳見修正文件。不能單靠「集合已清空」便認定 slot 已釋放，也不以 IsAlive 判斷離線完成。
 - 檢查仍不符合時，不硬塞新 Bot、不自動增加 callback 層數。記錄實際狀態並結束本筆工作，視為修正驗證失敗，而非宣稱成功；下一次正常換批要求可重新開始。
 - 通過後，透過 ConVar API 同步確認 bot_quota 為實際保留 Bot 數（正常應為 3），隨即排入本批具名新增命令。原生 patch 保留成功 bot_add 後 quota +1 的行為。
@@ -73,7 +73,7 @@
 
 實作時先核對／記錄以下順序：最後一個 disconnect、原生 slot／隊伍計數清理、下一次世界更新、配額管理、新批建立。目標是在清理完成後、引擎自行補入之前完成具名替換。
 
-若引擎在此之前已補入非預期 Bot，或者 managed session 已移除但原生容量仍未恢復，本版設計不可直接視為完成。需依查到的原生／Framework 完成事件調整入口，更新本規格；不偷偷改成 Timer、OnTick、禁用原生配額管理或擴大 binary patch。也不直接刪掉非本插件管理的 Bot。
+若引擎在此之前已補入非預期 Bot，或者 managed session 已移除但原生剩餘容量仍不足以容納目標批次，本版設計不可直接視為完成。需依查到的原生／Framework 完成事件調整入口，更新本規格；不偷偷改成 Timer、OnTick、禁用原生配額管理或擴大 binary patch。也不直接刪掉非本插件管理的 Bot。
 
 ## 最少除錯資訊
 
