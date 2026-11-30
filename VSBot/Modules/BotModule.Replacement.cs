@@ -61,8 +61,8 @@ namespace VSBot.Modules
             };
             _replacement = batch;
             LogReplacement("remove", batch);
-            // Keep the quota until native disconnection has completed. Lowering it here can
-            // make the engine evict retained special bots while old clients are still present.
+            // Do not lower quota before removal. Each native disconnect notification lowers
+            // it synchronously, before the engine can refill that now-vacant slot.
             foreach (var sessionId in batch.OldSessions)
             {
                 var bot = _core.PlayerManager.GetPlayerFromSessionId(sessionId);
@@ -81,6 +81,10 @@ namespace VSBot.Modules
         {
             var batch = _replacement;
             if (batch is null || !batch.PendingSessions.Remove(sessionId)) return;
+            // ExecuteCommand queues a console command: using it here leaves a refill window.
+            // Native ClientDisconnect has already returned, so this departing bot is no longer
+            // part of the desired population. Duplicate/unrelated notifications do not change quota.
+            _core.ConVar.Find<int>("bot_quota")!.Value = batch.SpecialSessions.Count + batch.PendingSessions.Count;
             if (batch.PendingSessions.Count == 0) QueueReplacement(batch);
         }
 
@@ -130,25 +134,37 @@ namespace VSBot.Modules
 
             try
             {
-                _core.Engine.ExecuteCommand($"bot_quota {bots.Count}");
+                _core.ConVar.Find<int>("bot_quota")!.Value = bots.Count;
                 var team = batch.Team == Team.CT ? "ct" : "t";
                 foreach (var name in batch.Names)
                     _core.Engine.ExecuteCommand($"bot_add_{team} {batch.Difficulty} \"{name}\"");
 
-                var added = _core.PlayerManager.GetBots().Count(bot => bot.IsValid && batch.Names.Contains(bot.Name));
-                LogReplacement("added", batch);
-                if (added != batch.Names.Length)
-                    _logger.LogWarning("Bot replacement incomplete: expected {Expected} named bots, observed {Actual}. No automatic refill scheduled.", batch.Names.Length, added);
+                // ServerCommand is buffered. Keep this batch pending until the next world
+                // update so verification observes processed commands, not just queued requests.
+                NextMapWorldUpdate(() => VerifyNormalBotReplacement(batch));
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Bot replacement failed while adding named bots; no automatic retry scheduled.");
-            }
-            finally
-            {
-                // A command failure must not permanently block later round replacements.
                 _replacement = null;
             }
+        }
+
+        private void VerifyNormalBotReplacement(BotReplacement batch)
+        {
+            if (!ReferenceEquals(_replacement, batch)) return;
+            _replacement = null;
+            var bots = _core.PlayerManager.GetBots().Where(bot => bot.IsValid).ToList();
+            var named = batch.Names.Count(name => bots.Count(bot => bot.Name == name
+                && bot.Controller.TeamNum == (byte)batch.Team) == 1);
+            var specials = batch.SpecialSessions.Count(pair => bots.Any(bot =>
+                bot.SessionId == pair.Key && bot.Name == pair.Value));
+            var quota = _core.ConVar.Find<int>("bot_quota")!.Value;
+            LogReplacement("added", batch);
+            if (named != batch.Names.Length || specials != batch.SpecialSessions.Count
+                || bots.Count != batch.Names.Length + batch.SpecialSessions.Count || quota != bots.Count)
+                _logger.LogWarning("Bot replacement incomplete: named bots on target team={Actual}/{Expected}, retained specials={Specials}/{ExpectedSpecials}, total={Total}, quota={Quota}. No automatic refill scheduled.",
+                    named, batch.Names.Length, specials, batch.SpecialSessions.Count, bots.Count, quota);
         }
 
         private void LogReplacement(string stage, BotReplacement batch)
