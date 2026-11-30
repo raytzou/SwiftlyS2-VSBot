@@ -56,7 +56,7 @@
 - 已核對 SwiftlyS2 1.5.1 的 session 移除與原生離線次序，詳見修正文件。不能單靠「集合已清空」便認定 slot 已釋放，也不以 IsAlive 判斷離線完成。
 - 檢查仍不符合時，不硬塞新 Bot、不自動增加 callback 層數。記錄實際狀態並結束本筆工作，視為修正驗證失敗，而非宣稱成功；下一次正常換批要求可重新開始。
 - 通過後，透過 ConVar API 同步確認 bot_quota 為實際保留 Bot 數（正常應為 3），隨即排入本批具名新增命令。原生 patch 保留成功 bot_add 後 quota +1 的行為。
-- 建立前確認容量條件可容納目標 Bot 與當前人類玩家。無法容納時明確報告，不無限補入。
+- 建立前確認容量條件可容納目標 Bot 與當前人類玩家。client 計數改為有效 Controller 且 Connected 非 Disconnected／NeverConnected；包含連線中、重連、保留、離線處理中與觀戰者，不要求 Pawn。不得以 PlayerCount 或原始 GetAllPlayers 長度取最大值代替占用名額。無法容納時明確報告，不無限補入。
 - ExecuteCommand 是 ServerCommand 命令緩衝，送出不等於執行。保留工作到下一次世界更新，由 VerifyNormalBotReplacement 檢查指定名稱各一隻且隊伍正確、特殊 session 保留、總數與 quota 正確，再結束工作。這一次排程只用於驗證，不是重試。不得盲目把最終 quota 拉到 43。
 
 ### FillNormalBot 與 Warmup

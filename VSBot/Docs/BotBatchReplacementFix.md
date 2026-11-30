@@ -56,7 +56,9 @@ IsDebug=true 時，在 remove／check／added 三個階段輸出 LogInformation�
 | `00a8726` | 原生離線通知內同步縮減 quota，補入後延後驗證名稱／隊伍／特殊 session／總數／quota，保留工作直到驗證。 |
 | `7704d8f` | 更新 18:10 本機失敗證據與 61 項斷言結果。 |
 | `a531777` | 移除原生／managed 計數必須相等的誤擋條件；保留原生容量與 Session 驗證。 |
-| 本次 docs commit | 記錄 20:27 本機 log、原因與 62 項斷言結果。 |
+| `76e82c3` | 記錄 20:27 本機 log、原因與 62 項斷言結果。 |
+| `23d39ab` | 換圖後 client 容量計數改用 Controller 連線狀態，並補足 aborted 的實際計數資訊。 |
+| 本次 docs commit | 記錄第二張地圖的失敗與 64 項斷言結果。 |
 
 ## 18:10:08 本機實測失敗與修正依據
 
@@ -94,3 +96,17 @@ IsDebug=true 時，在 remove／check／added 三個階段輸出 LogInformation�
 新增以 nativeTeam=4、managed=3 重現的測試：容量足夠時應建立 40 隻指定 Bot；另測 nativeTeam=11、容量=50 時不可再補 40。累計 62 項斷言通過，Verify.exe exit code 0；本次編譯正常退出，0 errors、14 個既有警告。沒有新增等待、輪詢或重試。
 
 請重新載入本分支並開新地圖，維持 43／50；先測第一回合結束到第二回合，確認恢復 40 普通 + 3 特殊且普通 Bot 都在敵方、難度名稱正確，再連續測第三至第五回合與快速 !slay。此次實際 CS2 結果仍待使用者確認。
+
+## 20:32:51 本機實測：第二張地圖沒有普通 Bot
+
+第一張 de_manor_d 有多回合具名 Bot 換批記錄；20:39:41 進入 de_resort_d，兩隊出生點皆為 50，server maxplayers 記錄為 64。20:40:11 Warmup 結束後與後續回合均出現 `Bot replacement aborted: not enough client capacity; pending=0, bots=3, nativeTeam=3, quota=3.`，具名新增命令被本插件容量判斷提前擋住。
+
+舊判斷採 `Max(PlayerCount, GetAllPlayers().Count()) + 40 > MaxPlayers`。SwiftlyS2 1.5.1 原生 GetPlayerCount 是統計 GetClientSteamID 回傳的非空指標；GetAllPlayers 回傳 managed 登錄集合，沒有連線狀態篩選。兩者不是目前活躍占用 slot 的可靠等價值。原 log 沒有輸出這兩個 operand，不能確定當次是哪一個偏高或各自數字，也不宣稱已由 log 證明殘留資料的來源。
+
+23d39ab 改以有效 Controller 的 Connected 狀態計數，排除 Disconnected／NeverConnected；連線中、重連、保留與離線處理中的 Controller 仍納入。不能用 IPlayer.IsValid，因為它要求 Pawn，會漏算尚未 Spawn 的玩家。保留 MaxPlayers 與原生隊伍容量檢查，不提高上限、不加等待、不修改 AddMoreSpawnPoints。
+
+aborted 記錄現在包含 occupiedClients、target、maxClients、reportedClients、registeredPlayers，即使 IsDebug=false 也能判讀容量比較的實際值。debug 的 clients 欄位同樣改為新的占用計數。
+
+新增替身測試：reported count=64、40 筆已斷線登錄但僅 3 隻有效特殊 Bot 時仍補入 40 隻；另有 22 名尚未 Spawn 的 Connecting 玩家時必須因超過容量停止。64 項斷言通過，直接執行 Verify.exe 正常退出（exit code 0）。dotnet run/build 組合命令印出完成後未退出，已中止等待；專案編譯另一次正常完成，0 errors、14 個既有警告。
+
+本次重測必須涵蓋換圖：第一張地圖跨至少兩回合 → 切到 de_resort_d → 結束 Warmup → 確認 40 普通 + 3 特殊，難度與敵方隊伍正確 → 再測下一回合及換第三張地圖。若仍 aborted，完整訊息現在會包含各項容量數值。尚未於真實 CS2 驗證新版計數，不能以替身通過代替驗收。
