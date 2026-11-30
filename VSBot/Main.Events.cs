@@ -15,6 +15,14 @@ namespace VSBot
         private bool _mapStarted;
         private bool _mapLoading;
 
+        private void OnBotClientDisconnected(IOnClientDisconnectedEvent @event)
+        {
+            // Native ClientDisconnect has returned; Swiftly removes the session after this notification.
+            var player = Core.PlayerManager.GetPlayer(@event.PlayerId);
+            if (player is not null)
+                GetRequiredService<BotModule>().OnBotDisconnect(player.SessionId);
+        }
+
         private void OnMapLoad(IOnMapLoadEvent @event)
         {
             CancelMapInitialization();

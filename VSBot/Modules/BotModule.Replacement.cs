@@ -1,0 +1,165 @@
+using Microsoft.Extensions.Logging;
+using SwiftlyS2.Shared.Players;
+using VSBot.Classes;
+
+namespace VSBot.Modules
+{
+    public partial class BotModule
+    {
+        private sealed class BotReplacement
+        {
+            public required HashSet<ulong> OldSessions { get; init; }
+            public required HashSet<ulong> PendingSessions { get; init; }
+            public required Dictionary<ulong, string> SpecialSessions { get; init; }
+            public required string[] Names { get; init; }
+            public required BotProfile.Difficulty Difficulty { get; init; }
+            public required Team Team { get; init; }
+            public bool CompletionQueued { get; set; }
+        }
+
+        private BotReplacement? _replacement;
+
+        private void ReplaceNormalBots()
+        {
+            if (!_mapActive) return;
+            if (_replacement is not null)
+            {
+                _logger.LogWarning("Bot replacement already pending; ignoring duplicate request.");
+                return;
+            }
+
+            var bots = _core.PlayerManager.GetBots().Where(bot => bot.IsValid).ToList();
+            if (!AreSpecialBotsAdded())
+            {
+                _logger.LogWarning("Bot replacement skipped: the three special bots must be present.");
+                return;
+            }
+            var count = _config.CurrentValue.BotQuota - BotProfile.Special.Count;
+            if (count < 0 || count > _core.PlayerManager.MaxPlayers - BotProfile.Special.Count)
+            {
+                _logger.LogWarning("Bot replacement skipped: BotQuota {Quota} exceeds supported capacity or is below the special bot count.", _config.CurrentValue.BotQuota);
+                return;
+            }
+
+            var normal = bots.Where(bot => NormalBotNameRegex.IsMatch(bot.Name)).ToList();
+            var batch = new BotReplacement
+            {
+                OldSessions = normal.Select(bot => bot.SessionId).ToHashSet(),
+                PendingSessions = normal.Select(bot => bot.SessionId).ToHashSet(),
+                SpecialSessions = bots.Where(bot => BotProfile.Special.Values.Contains(bot.Name))
+                    .ToDictionary(bot => bot.SessionId, bot => bot.Name),
+                Names = Enumerable.Range(1, count)
+                    .Select(i => $"[{BotProfile.Grade[_level]}]{BotProfile.NameGroup.Keys.ElementAt(_level)}#{i:D2}").ToArray(),
+                Difficulty = _level switch
+                {
+                    0 => BotProfile.Difficulty.easy,
+                    1 or 2 => BotProfile.Difficulty.normal,
+                    3 or 4 => BotProfile.Difficulty.hard,
+                    _ => BotProfile.Difficulty.expert
+                },
+                Team = _gameStateService.HumanTeam == Team.CT ? Team.T : Team.CT
+            };
+            _replacement = batch;
+            LogReplacement("remove", batch);
+            // Keep the quota until native disconnection has completed. Lowering it here can
+            // make the engine evict retained special bots while old clients are still present.
+            foreach (var sessionId in batch.OldSessions)
+            {
+                var bot = _core.PlayerManager.GetPlayerFromSessionId(sessionId);
+                if (bot is not { IsValid: true, IsFakeClient: true })
+                {
+                    batch.PendingSessions.Remove(sessionId);
+                    continue;
+                }
+                _core.Engine.ExecuteCommand($"kick \"{bot.Name}\"");
+            }
+            if (batch.OldSessions.Count == 0 || batch.PendingSessions.Count == 0)
+                QueueReplacement(batch);
+        }
+
+        public void OnBotDisconnect(ulong sessionId)
+        {
+            var batch = _replacement;
+            if (batch is null || !batch.PendingSessions.Remove(sessionId)) return;
+            if (batch.PendingSessions.Count == 0) QueueReplacement(batch);
+        }
+
+        private void QueueReplacement(BotReplacement batch)
+        {
+            if (batch.CompletionQueued) return;
+            batch.CompletionQueued = true;
+            // Leave the native disconnect hook and Swiftly's session-unregistration stack.
+            NextMapWorldUpdate(() => TryCompleteNormalBotReplacement(batch));
+        }
+
+        private void TryCompleteNormalBotReplacement(BotReplacement batch)
+        {
+            if (!ReferenceEquals(_replacement, batch)) return;
+            LogReplacement("check", batch);
+            var bots = _core.PlayerManager.GetBots().Where(bot => bot.IsValid).ToList();
+            var rules = _core.EntitySystem.GetGameRules();
+            var teamCount = rules is null ? -1 : batch.Team == Team.CT ? rules.NumCT : rules.NumTerrorist;
+            var retainedTeamCount = _core.PlayerManager.GetAllValidPlayers().Count(p => p.Controller.TeamNum == (byte)batch.Team);
+
+            string? failure = null;
+            if (batch.OldSessions.Any(id => _core.PlayerManager.GetPlayerFromSessionId(id) is not null))
+                failure = "old sessions are still registered";
+            else if (bots.Count != batch.SpecialSessions.Count || batch.SpecialSessions.Any(pair =>
+                         !bots.Any(bot => bot.SessionId == pair.Key && bot.Name == pair.Value)))
+                failure = "retained special sessions changed or unexpected bots appeared";
+            else if (rules is null || teamCount != retainedTeamCount)
+                failure = "native team count has not converged with connected players";
+            else if (Math.Max(_core.PlayerManager.PlayerCount, _core.PlayerManager.GetAllPlayers().Count())
+                     + batch.Names.Length > _core.PlayerManager.MaxPlayers)
+                failure = "not enough client capacity";
+            else
+            {
+                var capacity = batch.Team == Team.CT
+                    ? Math.Min(rules.SpawnPointCount_CT, rules.MaxNumCTs)
+                    : Math.Min(rules.SpawnPointCount_Terrorist, rules.MaxNumTerrorists);
+                if (teamCount + batch.Names.Length > capacity) failure = "not enough native team capacity";
+            }
+
+            if (failure is not null)
+            {
+                _replacement = null;
+                _logger.LogWarning("Bot replacement aborted: {Reason}; pending={Pending}, bots={Bots}, nativeTeam={TeamCount}, quota={Quota}.",
+                    failure, batch.PendingSessions.Count, bots.Count, teamCount, _core.ConVar.FindAsString("bot_quota")?.ValueAsString);
+                return;
+            }
+
+            try
+            {
+                _core.Engine.ExecuteCommand($"bot_quota {bots.Count}");
+                var team = batch.Team == Team.CT ? "ct" : "t";
+                foreach (var name in batch.Names)
+                    _core.Engine.ExecuteCommand($"bot_add_{team} {batch.Difficulty} \"{name}\"");
+
+                var added = _core.PlayerManager.GetBots().Count(bot => bot.IsValid && batch.Names.Contains(bot.Name));
+                LogReplacement("added", batch);
+                if (added != batch.Names.Length)
+                    _logger.LogWarning("Bot replacement incomplete: expected {Expected} named bots, observed {Actual}. No automatic refill scheduled.", batch.Names.Length, added);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Bot replacement failed while adding named bots; no automatic retry scheduled.");
+            }
+            finally
+            {
+                // A command failure must not permanently block later round replacements.
+                _replacement = null;
+            }
+        }
+
+        private void LogReplacement(string stage, BotReplacement batch)
+        {
+            if (!_config.CurrentValue.IsDebug) return;
+            var rules = _core.EntitySystem.GetGameRules();
+            _logger.LogInformation("Bot replacement {Stage}: target={Target}, pending={Pending}, bots={Bots}, clients={Clients}, quota={Quota}, CT={CT}/{CTSpawns}/{CTMax}, T={T}/{TSpawns}/{TMax}.",
+                stage, batch.Names.Length, batch.PendingSessions.Count, _core.PlayerManager.GetBots().Count(),
+                _core.PlayerManager.PlayerCount, _core.ConVar.FindAsString("bot_quota")?.ValueAsString,
+                rules?.NumCT, rules?.SpawnPointCount_CT, rules?.MaxNumCTs,
+                rules?.NumTerrorist, rules?.SpawnPointCount_Terrorist, rules?.MaxNumTerrorists);
+        }
+    }
+}

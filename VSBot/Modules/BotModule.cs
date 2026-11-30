@@ -11,7 +11,7 @@ using VSBot.UI.Interfaces;
 
 namespace VSBot.Modules
 {
-    public class BotModule
+    public partial class BotModule
     {
         private readonly ISwiftlyCore _core;
         private readonly ILogger<BotModule> _logger;
@@ -56,6 +56,7 @@ namespace VSBot.Modules
         public void ClearMapResources()
         {
             ClearRoundResources();
+            _replacement = null;
             ++_mapGeneration;
             _mapActive = false;
             _gameStateService.MapReady -= RemoveKnife;
@@ -190,8 +191,7 @@ namespace VSBot.Modules
             if (_gameStateService.CurrentRound > 0)
             {
                 SetDefaultWeapon();
-                KickNormalBot();
-                FillNormalBot();
+                ReplaceNormalBots();
             }
         }
 
@@ -393,32 +393,8 @@ namespace VSBot.Modules
 
         private void FillNormalBot()
         {
-            _logger.LogInformation("{methodName}", nameof(FillNormalBot));
-
-            var difficulty = _level switch
-            {
-                0 => BotProfile.Difficulty.easy,
-                1 or 2 => BotProfile.Difficulty.normal,
-                3 or 4 => BotProfile.Difficulty.hard,
-                5 or 6 or 7 => BotProfile.Difficulty.expert,
-                _ => BotProfile.Difficulty.easy,
-            };
-            var humanTeam = _gameStateService.HumanTeam;
-            var botTeam = humanTeam == Team.CT ? Team.T : Team.CT;
-
-            NextMapWorldUpdate(() =>
-            {
-                for (int i = 1; i <= _config.CurrentValue.BotQuota - BotProfile.Special.Count; i++)
-                {
-                    string botName = $"\"[{BotProfile.Grade[_level]}]{BotProfile.NameGroup.Keys.ToList()[_level]}#{i:D2}\"";
-                    var team = (botTeam == Team.CT) ? "ct" : "t";
-
-                    _core.Engine.ExecuteCommand($"bot_add_{team} {difficulty} {botName}");
-
-                    if (_config.CurrentValue.IsDebug)
-                        _logger.LogInformation("bot_add_{team} {difficulty} {botName}", team, difficulty, botName);
-                }
-            });
+            // Warmup has no previous batch, but uses the same guarded creation path.
+            ReplaceNormalBots();
         }
 
         private void SetBotMoney(string botName, int amount)
@@ -781,21 +757,6 @@ namespace VSBot.Modules
         {
             CancelRandomSpawnTimer();
             _core.Engine.ExecuteCommand("mp_randomspawn 0");
-        }
-
-        private void KickNormalBot()
-        {
-            foreach (var bot in _core.PlayerManager.GetBots())
-            {
-                var match = NormalBotNameRegex.Match(bot.Name);
-
-                if (match.Success)
-                {
-                    _core.Engine.ExecuteCommand($"kick {bot.Name}");
-                }
-            }
-
-            _core.Engine.ExecuteCommand("bot_quota 3");
         }
 
         private void Initialize()
