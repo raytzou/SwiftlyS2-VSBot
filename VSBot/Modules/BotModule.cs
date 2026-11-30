@@ -289,7 +289,18 @@ namespace VSBot.Modules
             var random = Random.Shared.Next(modelNames.Count);
             var randomModelName = modelNames[random];
 
-            _modelService.SetPlayerModel(mimicBot, randomModelName);
+            var mimicSessionId = mimicBot.SessionId;
+            // Certain model transitions during round respawn reproduce a client crash with one
+            // world-update dispatch. An extra dispatch avoided it in testing; it is not a client-ready guarantee.
+            _core.Scheduler.NextWorldUpdate(() =>
+            {
+                var currentMimic = _core.PlayerManager.GetPlayerFromSessionId(mimicSessionId);
+                if (currentMimic is not { IsValid: true, IsFakeClient: true, IsAlive: true }
+                    || currentMimic.PlayerPawn is not { IsValid: true })
+                    return;
+
+                _modelService.SetPlayerModel(currentMimic, randomModelName);
+            });
         }
 
         private void DisableBotMovement()
