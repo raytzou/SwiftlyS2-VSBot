@@ -3,7 +3,7 @@
 - 日期：2026-11-30
 - 分支：`fix/bot-batch-replacement`
 - 基準：最新 `main` / `origin/main`，`875079b`
-- 狀態：設計待審核，尚未修改程式或完成 server 驗證。
+- 狀態：規格已核准，程式與本機流程驗證完成；等待使用者 server 實測。實作紀錄見 BotBatchReplacementFix.md。
 - 正式環境證據：`2026-11-30_16-43-40.log`，BotQuota=43、SpawnPointCount=50。
 
 ## 目的與已知問題
@@ -42,18 +42,18 @@
 
 ### BotModule.OnBotDisconnect(ulong sessionId)
 
-Main.GameEvents.PlayerDisconnectHandler 的 IsFakeClient 分支，保留 ClearBotResources 並額外通知此方法；人類玩家不進入換批處理。
+改由 Main.Events.OnBotClientDisconnected 接收 Core.Event.OnClientDisconnected，使用通知結束前仍存在的玩家物件取得 SessionId，再交給此方法比對待離線集合。人類或非本批 session 不會推進工作。既有 PlayerDisconnectHandler／ClearBotResources 不修改。
 
 - 只移除待離線集合內的 SessionId。非本批的 Bot、特殊 Bot、重複通知不會推進工作。
 - 最後一個待離線通知到達後，排程一次 TryCompleteNormalBotReplacement。
-- 現有 handler 是 Pre hook，因此不能在 handler 內直接新增 Bot。外層世界更新的用途是離開離線事件呼叫堆疊，不宣稱該事件或一次排程保證所有原生資源已清理。
+- 核對 SwiftlyS2 v1.5.1 後確認 Core 通知在原生 ClientDisconnect 返回後發送，而 Swiftly session 在通知返回後才移除。因此 callback 仍需離開通知堆疊，於下一次世界更新檢查 session 與原生隊伍計數；不在通知內直接新增 Bot。
 - ClearBotResources 保持資源清理語意，不能把換批通知藏在其中，因為 RespawnBot 也會呼叫它。
 
 ### BotModule.TryCompleteNormalBotReplacement()
 
 - 透過現有 NextMapWorldUpdate 排程，並確認工作仍是原來那一筆；清理後新工作的 callback 不得被舊 callback 誤執行。
 - 檢查舊 session 已不存在或失效，且有效普通 Bot 清單已沒有上一批；確認三隻特殊 Bot 各一隻且 session 未被替換。
-- 實作前必須核對 SwiftlyS2 1.5.1 的 session 移除與原生離線次序。不能單靠「集合已清空」便認定 slot 已釋放，也不以 IsAlive 判斷離線完成。
+- 已核對 SwiftlyS2 1.5.1 的 session 移除與原生離線次序，詳見修正文件。不能單靠「集合已清空」便認定 slot 已釋放，也不以 IsAlive 判斷離線完成。
 - 檢查仍不符合時，不硬塞新 Bot、不自動增加 callback 層數。記錄實際狀態並結束本筆工作，視為修正驗證失敗，而非宣稱成功；下一次正常換批要求可重新開始。
 - 通過後，才把 bot_quota 設為實際保留 Bot 數（正常應為 3），隨即執行本批具名新增。原生 patch 保留成功 bot_add 後 quota +1 的行為。
 - 建立前確認容量條件可容納目標 Bot 與當前人類玩家。無法容納時明確報告，不無限補入。
@@ -97,8 +97,8 @@ Main.GameEvents.PlayerDisconnectHandler 的 IsFakeClient 分支，保留 ClearBo
 
 ## 預計 Commit
 
-- 規格文件可獨立提交；目前未提交。
+- 規格文件已獨立提交：`0f0abc0`。
 - `fix(bots): wait for normal bot removal before replacement`：換批協調、離線通知、清理與配額順序作為同一完整修正。
 - 完成驗證後更新修正文件，記錄實際方法、commit 與人工測試結果；是否另拆 docs commit 視工作階段而定。
 
-本次不直接開始實作，不 push。
+實作已依後續授權完成並提交；尚未 push。
