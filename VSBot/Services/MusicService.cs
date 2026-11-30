@@ -29,7 +29,7 @@ namespace VSBot.Services
 
         public string CurrentRoundMusicName => _roundMusic?.DisplayName ?? string.Empty;
 
-        private const float DefaultVolume = 5f;
+        private const float DefaultVolume = 50f;
 
         private Music? _musicList;
         private SoundEventInfo? _roundMusic;
@@ -235,7 +235,7 @@ namespace VSBot.Services
         private void PlaySound(string eventName, IPlayer player)
         {
             var playerCache = _playerDataService.GetPlayerCache(player.SteamID);
-            float volume = playerCache?.Volume == null ? DefaultVolume : playerCache.Volume / 20f;
+            float volume = (playerCache?.Volume ?? DefaultVolume) / 100f;
 
             using var soundEvent = new SoundEvent()
             {
