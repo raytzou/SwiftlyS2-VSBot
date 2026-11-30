@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using SwiftlyS2.Shared.Players;
+using SwiftlyS2.Shared.SchemaDefinitions;
 using VSBot.Classes;
 
 namespace VSBot.Modules
@@ -103,6 +104,8 @@ namespace VSBot.Modules
             var bots = _core.PlayerManager.GetBots().Where(bot => bot.IsValid).ToList();
             var rules = _core.EntitySystem.GetGameRules();
             var teamCount = rules is null ? -1 : batch.Team == Team.CT ? rules.NumCT : rules.NumTerrorist;
+            var clients = CountOccupiedClients();
+            var maxClients = _core.PlayerManager.MaxPlayers;
 
             string? failure = null;
             if (batch.OldSessions.Any(id => _core.PlayerManager.GetPlayerFromSessionId(id) is not null))
@@ -112,8 +115,7 @@ namespace VSBot.Modules
                 failure = "retained special sessions changed or unexpected bots appeared";
             else if (rules is null)
                 failure = "game rules are unavailable";
-            else if (Math.Max(_core.PlayerManager.PlayerCount, _core.PlayerManager.GetAllPlayers().Count())
-                     + batch.Names.Length > _core.PlayerManager.MaxPlayers)
+            else if (clients + batch.Names.Length > maxClients)
                 failure = "not enough client capacity";
             else
             {
@@ -128,8 +130,9 @@ namespace VSBot.Modules
             if (failure is not null)
             {
                 _replacement = null;
-                _logger.LogWarning("Bot replacement aborted: {Reason}; pending={Pending}, bots={Bots}, nativeTeam={TeamCount}, quota={Quota}.",
-                    failure, batch.PendingSessions.Count, bots.Count, teamCount, _core.ConVar.FindAsString("bot_quota")?.ValueAsString);
+                _logger.LogWarning("Bot replacement aborted: {Reason}; pending={Pending}, bots={Bots}, nativeTeam={TeamCount}, quota={Quota}, occupiedClients={Clients}, target={Target}, maxClients={Max}, reportedClients={Reported}, registeredPlayers={Registered}.",
+                    failure, batch.PendingSessions.Count, bots.Count, teamCount, _core.ConVar.FindAsString("bot_quota")?.ValueAsString,
+                    clients, batch.Names.Length, maxClients, _core.PlayerManager.PlayerCount, _core.PlayerManager.GetAllPlayers().Count());
                 return;
             }
 
@@ -168,13 +171,23 @@ namespace VSBot.Modules
                     named, batch.Names.Length, specials, batch.SpecialSessions.Count, bots.Count, quota);
         }
 
+        private int CountOccupiedClients() => _core.PlayerManager.GetAllPlayers().Count(player =>
+        {
+            // PlayerCount counts SteamID pointers; the managed registry can include inactive
+            // entries. Neither is an occupied-slot count after a map transition. Do not use
+            // IPlayer.IsValid here either: joining/spectating clients need not have a pawn.
+            var controller = player.Controller;
+            return controller.IsValid && controller.Connected is not
+                (PlayerConnectedState.Disconnected or PlayerConnectedState.NeverConnected);
+        });
+
         private void LogReplacement(string stage, BotReplacement batch)
         {
             if (!_config.CurrentValue.IsDebug) return;
             var rules = _core.EntitySystem.GetGameRules();
             _logger.LogInformation("Bot replacement {Stage}: target={Target}, pending={Pending}, bots={Bots}, clients={Clients}, quota={Quota}, CT={CT}/{CTSpawns}/{CTMax}, T={T}/{TSpawns}/{TMax}.",
                 stage, batch.Names.Length, batch.PendingSessions.Count, _core.PlayerManager.GetBots().Count(),
-                _core.PlayerManager.PlayerCount, _core.ConVar.FindAsString("bot_quota")?.ValueAsString,
+                CountOccupiedClients(), _core.ConVar.FindAsString("bot_quota")?.ValueAsString,
                 rules?.NumCT, rules?.SpawnPointCount_CT, rules?.MaxNumCTs,
                 rules?.NumTerrorist, rules?.SpawnPointCount_Terrorist, rules?.MaxNumTerrorists);
         }
