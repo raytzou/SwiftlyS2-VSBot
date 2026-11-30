@@ -3,7 +3,7 @@
 - 日期：2026-11-30
 - 分支：`fix/bot-batch-replacement`
 - 基準：最新 `main` / `origin/main`，`875079b`
-- 狀態：規格已核准，程式與本機流程驗證完成；等待使用者 server 實測。實作紀錄見 BotBatchReplacementFix.md。
+- 狀態：首版在本機實測失敗，已依 18:10:08 log 修正配額空窗與命令驗證時機；本次回歸待使用者實測。實作紀錄見 BotBatchReplacementFix.md。
 - 正式環境證據：`2026-11-30_16-43-40.log`，BotQuota=43、SpawnPointCount=50。
 
 ## 目的與已知問題
@@ -22,7 +22,7 @@
 
 1. 以本批舊 SessionId 的離線通知與執行時檢查控制補入，不用固定秒數、OnTick 輪詢或無限 Retry。
 2. 一次只有一個普通 Bot 換批工作；建立前先完成移除，不能兩個入口各自 FillNormalBot。
-3. 不在舊 Bot 還沒離開時將配額直接壓到 3，避免引擎將仍存在的 Bot 視為超額候選。
+3. 不在舊 Bot 還沒離開時將配額直接壓到 3；每隻本批 Bot 原生離線完成後，以 ConVar API 同步設定 quota = 保留特殊 Bot 數 + 待離線舊 Bot 數，防止引擎補回已空出的名額。
 4. 不改 PatchService、AddMoreSpawnPoints、特殊 Bot 模型、random spawn、武器 timer 或玩家 UI。
 5. 使用現有地圖生命週期保護；換批跨越 RoundEnd 到 RoundStart，不放入會在 OnRoundStart 被取消的 `_roundWork`。
 
@@ -45,7 +45,7 @@
 改由 Main.Events.OnBotClientDisconnected 接收 Core.Event.OnClientDisconnected，使用通知結束前仍存在的玩家物件取得 SessionId，再交給此方法比對待離線集合。人類或非本批 session 不會推進工作。既有 PlayerDisconnectHandler／ClearBotResources 不修改。
 
 - 只移除待離線集合內的 SessionId。非本批的 Bot、特殊 Bot、重複通知不會推進工作。
-- 最後一個待離線通知到達後，排程一次 TryCompleteNormalBotReplacement。
+- 每次有效通知後，立即透過 `_core.ConVar.Find<int>("bot_quota")!.Value` 更新配額；不可使用會排入命令緩衝的 ExecuteCommand。最後一個通知再排程 TryCompleteNormalBotReplacement。
 - 核對 SwiftlyS2 v1.5.1 後確認 Core 通知在原生 ClientDisconnect 返回後發送，而 Swiftly session 在通知返回後才移除。因此 callback 仍需離開通知堆疊，於下一次世界更新檢查 session 與原生隊伍計數；不在通知內直接新增 Bot。
 - ClearBotResources 保持資源清理語意，不能把換批通知藏在其中，因為 RespawnBot 也會呼叫它。
 
@@ -55,9 +55,9 @@
 - 檢查舊 session 已不存在或失效，且有效普通 Bot 清單已沒有上一批；確認三隻特殊 Bot 各一隻且 session 未被替換。
 - 已核對 SwiftlyS2 1.5.1 的 session 移除與原生離線次序，詳見修正文件。不能單靠「集合已清空」便認定 slot 已釋放，也不以 IsAlive 判斷離線完成。
 - 檢查仍不符合時，不硬塞新 Bot、不自動增加 callback 層數。記錄實際狀態並結束本筆工作，視為修正驗證失敗，而非宣稱成功；下一次正常換批要求可重新開始。
-- 通過後，才把 bot_quota 設為實際保留 Bot 數（正常應為 3），隨即執行本批具名新增。原生 patch 保留成功 bot_add 後 quota +1 的行為。
+- 通過後，透過 ConVar API 同步確認 bot_quota 為實際保留 Bot 數（正常應為 3），隨即排入本批具名新增命令。原生 patch 保留成功 bot_add 後 quota +1 的行為。
 - 建立前確認容量條件可容納目標 Bot 與當前人類玩家。無法容納時明確報告，不無限補入。
-- 一次 fill 完成後結束工作；不因某筆新增失敗而反覆重建整批或把最終 quota 盲目設為 43，避免引擎補出未命名 Bot 掩蓋問題。
+- ExecuteCommand 是 ServerCommand 命令緩衝，送出不等於執行。保留工作到下一次世界更新，由 VerifyNormalBotReplacement 檢查指定名稱各一隻且隊伍正確、特殊 session 保留、總數與 quota 正確，再結束工作。這一次排程只用於驗證，不是重試。不得盲目把最終 quota 拉到 43。
 
 ### FillNormalBot 與 Warmup
 
@@ -69,7 +69,7 @@
 
 ## 配額與原生事件次序：實作驗證門檻
 
-保持舊 quota 等待離線，可避免過早降低配額導致自動踢除，但也可能讓引擎在空窗自動補 Bot。這點不能忽略，且不是新增一個 HashSet 就自然解決。
+18:10:08 本機 log 已證實首版保留 quota=43 等待所有離線的設計有錯：引擎先補入不同難度、分散兩隊的 Bot，再使指定換批中止。現改為每隻原生離線後同步縮減 quota，不等待下一世界更新才縮減。
 
 實作時先核對／記錄以下順序：最後一個 disconnect、原生 slot／隊伍計數清理、下一次世界更新、配額管理、新批建立。目標是在清理完成後、引擎自行補入之前完成具名替換。
 
