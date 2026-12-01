@@ -41,7 +41,7 @@
 
 使用 class 是因為離線事件與 callback 必須共用同一份可更新進度及物件身分；`sealed` 表示沒有繼承擴充的需求。`required` 要求建立時提供資料，`init` 限制屬性重新指派，但不會讓 HashSet、Dictionary 或陣列內容不可變。除 PendingSessions 與 CompletionQueued 外，其餘內容在此流程中視為快照，不再修改。
 
-本次僅補上中文 XML summary 與文件，未變更遊戲邏輯或類別位置。結構上可將此類別移至同一檔案、同一 namespace 下的非巢狀 `internal sealed class`，保留 BotModule 的工作資料定位，不必新增介面、服務或改為 record／struct。不採 `file` 類別：BotModule 是跨檔案的非 file-local partial 類別，其欄位不能使用 file-local 型別。移為 internal 後會開放同一 assembly 存取，這是移除巢狀設計的封裝取捨。
+`BotReplacement` 現在位於 `BotModule.Replacement.cs` 的 `BotModule` 宣告下方，與其同屬 `VSBot.Modules` namespace，型別為非巢狀的 `internal sealed class`。這讓主要流程先呈現，輔助資料的定義集中於檔案末尾；可見範圍為同一 assembly。類別與全部屬性的 XML summary 已改為英文，本文件維持中文。此次重構未變更換批流程、屬性、物件身分檢查或排程行為，亦未新增介面或服務。
 
 ## 與原規格的具體調整
 
@@ -79,7 +79,8 @@ IsDebug=true 時，在 remove／check／added 三個階段輸出 LogInformation�
 | `76e82c3` | 記錄 20:27 本機 log、原因與 62 項斷言結果。 |
 | `23d39ab` | 換圖後 client 容量計數改用 Controller 連線狀態，並補足 aborted 的實際計數資訊。 |
 | `0176876` | 記錄第二張地圖的失敗與 64 項斷言結果。 |
-| 本次 `docs(bot)` commit | 補上 BotReplacement 各屬性的中文 summary、工作資料設計說明及使用者回歸測試結果；不變更執行邏輯。 |
+| `2a9f048` | 補上 BotReplacement 屬性說明、工作資料設計說明及使用者回歸測試結果。 |
+| 本次 `refactor(bot)` commit | 將 BotReplacement 移至同檔案 BotModule 下方，改為同 namespace 的 internal sealed class，並將 XML summary 改為英文；不變更執行邏輯。 |
 
 ## 18:10:08 本機實測失敗與修正依據
 
