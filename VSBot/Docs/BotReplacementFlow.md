@@ -28,6 +28,26 @@ RoundEnd（CurrentRound > 0）─────────────┤
 
 沒有舊普通 Bot 時，直接從 `ReplaceNormalBots` 進入 `QueueReplacement`。
 
+## BotReplacement 的用途與欄位
+
+`BotReplacement` 是 BotModule 內單次普通 Bot 換批的工作資料，不是單隻 Bot 的模型，也不是獨立服務。它把同一次工作的目標與進度放在一起，避免延後 callback 使用到另一批的資料。
+
+| 屬性 | 作用與意圖 |
+| --- | --- |
+| `OldSessions` | 開始換批時的舊普通 Bot SessionId 完整快照。離線時不移除此集合的內容，補入前仍須確認所有舊 session 都已解除登錄。 |
+| `PendingSessions` | 與 OldSessions 分開建立的待離線集合；收到本批離線通知後移除對應 session，用剩餘數量調整 quota，歸零後排程補入。重複或無關通知不會再次扣除。 |
+| `SpecialSessions` | 應保留的特殊 Bot SessionId 與名稱快照。數量用於 quota 計算，身分與名稱用於補入前後檢查，避免只確認「還有三隻」卻漏掉特殊 Bot 已被替換。 |
+| `Names` | 建立工作時依當時等級與目標數量產生的普通 Bot 名稱陣列；長度用於容量判斷，名稱用於具名新增及結果核對。 |
+| `Difficulty` | 本批建立時決定的難度，延後執行 bot_add 時沿用，不重新讀取可能已變動的等級。 |
+| `Team` | 本批建立時決定的敵方隊伍，讓容量判斷、bot_add 與結果驗證使用相同目標。 |
+| `CompletionQueued` | 同一批是否已排程補入檢查。最後一筆離線通知與踢除迴圈結尾都可能要求排程，以此避免重複執行；不代表補入已成功。 |
+
+`ReplaceNormalBots` 建立工作並交給 `_replacement` 保存；離線事件更新待離線集合，補入及驗證 callback 則透過 `ReferenceEquals(_replacement, batch)` 確認仍是同一工作。驗證結束、檢查失敗或換圖清理會釋放目前工作；RoundStart 不取消尚在進行的換批。
+
+使用 class 是因為離線事件與 callback 必須共用同一份可更新進度及物件身分；`sealed` 表示沒有繼承擴充的需求。`required` 要求建立時提供資料，`init` 限制屬性重新指派，但不會讓 HashSet、Dictionary 或陣列內容不可變。除 PendingSessions 與 CompletionQueued 外，其餘內容在此流程中視為快照，不再修改。
+
+`BotReplacement` 現在位於 `BotModule.Replacement.cs` 的 `BotModule` 宣告下方，與其同屬 `VSBot.Modules` namespace，型別為非巢狀的 `internal sealed class`。這讓主要流程先呈現，輔助資料的定義集中於檔案末尾；可見範圍為同一 assembly。類別與全部屬性的 XML summary 已改為英文，本文件維持中文。此次重構未變更換批流程、屬性、物件身分檢查或排程行為，亦未新增介面或服務。
+
 ## 每個 method 做什麼
 
 ### ReplaceNormalBots()
@@ -113,4 +133,4 @@ quota 必須同步設定，不能改成排隊的 console 命令，否則引擎�
 
 Boss 流程應與換批統一協調保留名單、目標數量與 quota；不要另開一條獨立的新增／踢除流程，讓兩邊同時管理同一批 Bot。僅修改 `BotQuota` 或把 Boss 加入特殊 Bot 清單，不能視為已完成整合。
 
-屬性用途與歷次修正詳見 [BotBatchReplacementFix.md](BotBatchReplacementFix.md)；原始規格見 [BotBatchReplacementSpec.md](BotBatchReplacementSpec.md)。
+歷次修正詳見 [BotBatchReplacementFix.md](BotBatchReplacementFix.md)；原始規格見 [BotBatchReplacementSpec.md](BotBatchReplacementSpec.md)。
