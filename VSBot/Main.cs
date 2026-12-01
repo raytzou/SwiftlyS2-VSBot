@@ -166,6 +166,7 @@ namespace VSBot
             Core.Event.OnStartupServer += OnStartupServer;
             Core.Event.OnMapUnload += OnMapUnload;
             Core.Event.OnPrecacheResource += OnPrecacheResource;
+            Core.Event.OnClientDisconnected += OnBotClientDisconnected;
         }
 
         private void RegisterListeners()
@@ -179,6 +180,7 @@ namespace VSBot
             Core.Event.OnStartupServer -= OnStartupServer;
             Core.Event.OnMapUnload -= OnMapUnload;
             Core.Event.OnPrecacheResource -= OnPrecacheResource;
+            Core.Event.OnClientDisconnected -= OnBotClientDisconnected;
         }
 
         private void UnhookGameEvents()
