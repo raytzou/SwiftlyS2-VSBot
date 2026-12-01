@@ -5,6 +5,7 @@ using VSBot.Classes;
 
 namespace VSBot.Modules
 {
+    // Flow and maintenance guide: VSBot/Docs/BotReplacementFlow.md (repository-relative).
     public partial class BotModule
     {
         private BotReplacement? _replacement;
