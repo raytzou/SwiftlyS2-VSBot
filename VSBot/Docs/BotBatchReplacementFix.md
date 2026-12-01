@@ -4,7 +4,7 @@
 - 分支：`fix/bot-batch-replacement`
 - 基準：`main` / `875079b`
 - 相關規格：`BotBatchReplacementSpec.md`
-- 狀態：首版 8311e72 已在使用者本機實測失敗；00a8726 修正自動補 Bot 退化；20:27:23 實測發現嚴格計數檢查誤擋補入，a531777 已修正，等待再次實測。
+- 狀態：2026-12-01 使用者確認多回合、換圖及回合開始快速 `!slay` 測試符合預期，沒有再出現 Bot 數量或難度異常；目前進入 Code Review。下方保留各版失敗與修正紀錄。
 
 ## 問題與修正
 
@@ -22,6 +22,26 @@
 符合後透過 ConVar API 同步確認 quota 為保留 Bot 數，接著送出具名 bot_add。ExecuteCommand 對應 ServerCommand 命令緩衝；工作保留到下一次世界更新，再核對每個指定名稱各一隻且在目標隊伍、特殊 session、總數與 quota，不能把剛送出命令後的即時數量當作結果。不再額外呼叫一個內含排程的 FillNormalBot。Warmup 共用此流程，沒有舊普通 Bot 時直接排程檢查。
 
 工作以物件身分區分，防止舊 callback 完成新工作；重複離線通知只會移除同一 session 一次。ClearMapResources 清除工作，既有 map generation 阻止跨圖 callback。Main.Unload 已透過 CancelMapInitialization 呼叫 ClearMapResources，無需新增卸載機制。RoundStart 不取消換批工作。
+
+## BotReplacement 的用途與欄位
+
+`BotReplacement` 是 BotModule 內單次普通 Bot 換批的工作資料，不是單隻 Bot 的模型，也不是獨立服務。它把同一次工作的目標與進度放在一起，避免延後 callback 使用到另一批的資料。
+
+| 屬性 | 作用與意圖 |
+| --- | --- |
+| `OldSessions` | 開始換批時的舊普通 Bot SessionId 完整快照。離線時不移除此集合的內容，補入前仍須確認所有舊 session 都已解除登錄。 |
+| `PendingSessions` | 與 OldSessions 分開建立的待離線集合；收到本批離線通知後移除對應 session，用剩餘數量調整 quota，歸零後排程補入。重複或無關通知不會再次扣除。 |
+| `SpecialSessions` | 應保留的特殊 Bot SessionId 與名稱快照。數量用於 quota 計算，身分與名稱用於補入前後檢查，避免只確認「還有三隻」卻漏掉特殊 Bot 已被替換。 |
+| `Names` | 建立工作時依當時等級與目標數量產生的普通 Bot 名稱陣列；長度用於容量判斷，名稱用於具名新增及結果核對。 |
+| `Difficulty` | 本批建立時決定的難度，延後執行 bot_add 時沿用，不重新讀取可能已變動的等級。 |
+| `Team` | 本批建立時決定的敵方隊伍，讓容量判斷、bot_add 與結果驗證使用相同目標。 |
+| `CompletionQueued` | 同一批是否已排程補入檢查。最後一筆離線通知與踢除迴圈結尾都可能要求排程，以此避免重複執行；不代表補入已成功。 |
+
+`ReplaceNormalBots` 建立工作並交給 `_replacement` 保存；離線事件更新待離線集合，補入及驗證 callback 則透過 `ReferenceEquals(_replacement, batch)` 確認仍是同一工作。驗證結束、檢查失敗或換圖清理會釋放目前工作；RoundStart 不取消尚在進行的換批。
+
+使用 class 是因為離線事件與 callback 必須共用同一份可更新進度及物件身分；`sealed` 表示沒有繼承擴充的需求。`required` 要求建立時提供資料，`init` 限制屬性重新指派，但不會讓 HashSet、Dictionary 或陣列內容不可變。除 PendingSessions 與 CompletionQueued 外，其餘內容在此流程中視為快照，不再修改。
+
+本次僅補上中文 XML summary 與文件，未變更遊戲邏輯或類別位置。結構上可將此類別移至同一檔案、同一 namespace 下的非巢狀 `internal sealed class`，保留 BotModule 的工作資料定位，不必新增介面、服務或改為 record／struct。不採 `file` 類別：BotModule 是跨檔案的非 file-local partial 類別，其欄位不能使用 file-local 型別。移為 internal 後會開放同一 assembly 存取，這是移除巢狀設計的封裝取捨。
 
 ## 與原規格的具體調整
 
@@ -58,7 +78,8 @@ IsDebug=true 時，在 remove／check／added 三個階段輸出 LogInformation�
 | `a531777` | 移除原生／managed 計數必須相等的誤擋條件；保留原生容量與 Session 驗證。 |
 | `76e82c3` | 記錄 20:27 本機 log、原因與 62 項斷言結果。 |
 | `23d39ab` | 換圖後 client 容量計數改用 Controller 連線狀態，並補足 aborted 的實際計數資訊。 |
-| 本次 docs commit | 記錄第二張地圖的失敗與 64 項斷言結果。 |
+| `0176876` | 記錄第二張地圖的失敗與 64 項斷言結果。 |
+| 本次 `docs(bot)` commit | 補上 BotReplacement 各屬性的中文 summary、工作資料設計說明及使用者回歸測試結果；不變更執行邏輯。 |
 
 ## 18:10:08 本機實測失敗與修正依據
 
@@ -110,3 +131,7 @@ aborted 記錄現在包含 occupiedClients、target、maxClients、reportedClien
 新增替身測試：reported count=64、40 筆已斷線登錄但僅 3 隻有效特殊 Bot 時仍補入 40 隻；另有 22 名尚未 Spawn 的 Connecting 玩家時必須因超過容量停止。64 項斷言通過，直接執行 Verify.exe 正常退出（exit code 0）。dotnet run/build 組合命令印出完成後未退出，已中止等待；專案編譯另一次正常完成，0 errors、14 個既有警告。
 
 本次重測必須涵蓋換圖：第一張地圖跨至少兩回合 → 切到 de_resort_d → 結束 Warmup → 確認 40 普通 + 3 特殊，難度與敵方隊伍正確 → 再測下一回合及換第三張地圖。若仍 aborted，完整訊息現在會包含各項容量數值。尚未於真實 CS2 驗證新版計數，不能以替身通過代替驗收。
+
+## 2026-12-01 使用者回歸測試結果
+
+使用者回報已測試數回合、地圖切換後及回合開始快速 `!slay` Bot，整體符合預期，沒有再出現 Bot 數量不對或難度不符預期的狀況，並開始 Code Review。此結果更新前述等待實測的狀態；不擴大宣稱尚未回報的多人或其他 quota 設定也已驗證。

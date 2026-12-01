@@ -7,14 +7,38 @@ namespace VSBot.Modules
 {
     public partial class BotModule
     {
+        /// <summary>
+        /// 保存單次普通 Bot 換批的目標快照與進度；以物件身分確認延後 callback 仍屬於目前工作。
+        /// </summary>
         private sealed class BotReplacement
         {
+            /// <summary>
+            /// 本批開始時的舊普通 Bot SessionId，保留完整集合供補入前確認全部已解除登錄。
+            /// </summary>
             public required HashSet<ulong> OldSessions { get; init; }
+            /// <summary>
+            /// 尚待確認離線的舊普通 Bot SessionId；與 OldSessions 分開保存，逐一移除以調整 quota 並判定何時補入。
+            /// </summary>
             public required HashSet<ulong> PendingSessions { get; init; }
+            /// <summary>
+            /// 應保留的特殊 Bot SessionId 與名稱快照，用於 quota 計算及驗證原來的特殊 Bot 未被替換。
+            /// </summary>
             public required Dictionary<ulong, string> SpecialSessions { get; init; }
+            /// <summary>
+            /// 本批要建立的普通 Bot 名稱快照；長度代表目標數量，供具名新增及逐一驗證使用。
+            /// </summary>
             public required string[] Names { get; init; }
+            /// <summary>
+            /// 建立工作時決定的普通 Bot 難度，讓延後新增仍使用本批的難度設定。
+            /// </summary>
             public required BotProfile.Difficulty Difficulty { get; init; }
+            /// <summary>
+            /// 本批普通 Bot 的目標敵方隊伍，供容量檢查、新增命令及結果驗證共用。
+            /// </summary>
             public required Team Team { get; init; }
+            /// <summary>
+            /// 是否已排程補入檢查，避免最後一筆離線通知與踢除迴圈結尾重複排程同一工作。
+            /// </summary>
             public bool CompletionQueued { get; set; }
         }
 
