@@ -35,8 +35,8 @@ namespace VSBot.Modules
             var normal = bots.Where(bot => NormalBotNameRegex.IsMatch(bot.Name)).ToList();
             var batch = new BotReplacement
             {
-                OldSessions = normal.Select(bot => bot.SessionId).ToHashSet(),
-                PendingSessions = normal.Select(bot => bot.SessionId).ToHashSet(),
+                OriginalNormalBotSessionIds = normal.Select(bot => bot.SessionId).ToHashSet(),
+                AwaitingDisconnectBotSessionIds = normal.Select(bot => bot.SessionId).ToHashSet(),
                 SpecialSessions = bots.Where(bot => BotProfile.Special.Values.Contains(bot.Name))
                     .ToDictionary(bot => bot.SessionId, bot => bot.Name),
                 Names = Enumerable.Range(1, count)
@@ -54,29 +54,29 @@ namespace VSBot.Modules
             LogReplacement("remove", batch);
             // Do not lower quota before removal. Each native disconnect notification lowers
             // it synchronously, before the engine can refill that now-vacant slot.
-            foreach (var sessionId in batch.OldSessions)
+            foreach (var sessionId in batch.OriginalNormalBotSessionIds)
             {
                 var bot = _core.PlayerManager.GetPlayerFromSessionId(sessionId);
                 if (bot is not { IsValid: true, IsFakeClient: true })
                 {
-                    batch.PendingSessions.Remove(sessionId);
+                    batch.AwaitingDisconnectBotSessionIds.Remove(sessionId);
                     continue;
                 }
                 _core.Engine.ExecuteCommand($"kick \"{bot.Name}\"");
             }
-            if (batch.OldSessions.Count == 0 || batch.PendingSessions.Count == 0)
+            if (batch.OriginalNormalBotSessionIds.Count == 0 || batch.AwaitingDisconnectBotSessionIds.Count == 0)
                 QueueReplacement(batch);
         }
 
         public void OnBotDisconnect(ulong sessionId)
         {
             var batch = _replacement;
-            if (batch is null || !batch.PendingSessions.Remove(sessionId)) return;
+            if (batch is null || !batch.AwaitingDisconnectBotSessionIds.Remove(sessionId)) return;
             // ExecuteCommand queues a console command: using it here leaves a refill window.
             // Native ClientDisconnect has already returned, so this departing bot is no longer
             // part of the desired population. Duplicate/unrelated notifications do not change quota.
-            _core.ConVar.Find<int>("bot_quota")!.Value = batch.SpecialSessions.Count + batch.PendingSessions.Count;
-            if (batch.PendingSessions.Count == 0) QueueReplacement(batch);
+            _core.ConVar.Find<int>("bot_quota")!.Value = batch.SpecialSessions.Count + batch.AwaitingDisconnectBotSessionIds.Count;
+            if (batch.AwaitingDisconnectBotSessionIds.Count == 0) QueueReplacement(batch);
         }
 
         private void QueueReplacement(BotReplacement batch)
@@ -98,7 +98,7 @@ namespace VSBot.Modules
             var maxClients = _core.PlayerManager.MaxPlayers;
 
             string? failure = null;
-            if (batch.OldSessions.Any(id => _core.PlayerManager.GetPlayerFromSessionId(id) is not null))
+            if (batch.OriginalNormalBotSessionIds.Any(id => _core.PlayerManager.GetPlayerFromSessionId(id) is not null))
                 failure = "old sessions are still registered";
             else if (bots.Count != batch.SpecialSessions.Count || batch.SpecialSessions.Any(pair =>
                          !bots.Any(bot => bot.SessionId == pair.Key && bot.Name == pair.Value)))
@@ -121,7 +121,7 @@ namespace VSBot.Modules
             {
                 _replacement = null;
                 _logger.LogWarning("Bot replacement aborted: {Reason}; pending={Pending}, bots={Bots}, nativeTeam={TeamCount}, quota={Quota}, occupiedClients={Clients}, target={Target}, maxClients={Max}, reportedClients={Reported}, registeredPlayers={Registered}.",
-                    failure, batch.PendingSessions.Count, bots.Count, teamCount, _core.ConVar.FindAsString("bot_quota")?.ValueAsString,
+                    failure, batch.AwaitingDisconnectBotSessionIds.Count, bots.Count, teamCount, _core.ConVar.FindAsString("bot_quota")?.ValueAsString,
                     clients, batch.Names.Length, maxClients, _core.PlayerManager.PlayerCount, _core.PlayerManager.GetAllPlayers().Count());
                 return;
             }
@@ -176,7 +176,7 @@ namespace VSBot.Modules
             if (!_config.CurrentValue.IsDebug) return;
             var rules = _core.EntitySystem.GetGameRules();
             _logger.LogInformation("Bot replacement {Stage}: target={Target}, pending={Pending}, bots={Bots}, clients={Clients}, quota={Quota}, CT={CT}/{CTSpawns}/{CTMax}, T={T}/{TSpawns}/{TMax}.",
-                stage, batch.Names.Length, batch.PendingSessions.Count, _core.PlayerManager.GetBots().Count(),
+                stage, batch.Names.Length, batch.AwaitingDisconnectBotSessionIds.Count, _core.PlayerManager.GetBots().Count(),
                 CountOccupiedClients(), _core.ConVar.FindAsString("bot_quota")?.ValueAsString,
                 rules?.NumCT, rules?.SpawnPointCount_CT, rules?.MaxNumCTs,
                 rules?.NumTerrorist, rules?.SpawnPointCount_Terrorist, rules?.MaxNumTerrorists);
@@ -192,13 +192,13 @@ namespace VSBot.Modules
         /// <summary>
         /// Complete snapshot of old normal bot session IDs, retained to verify that all have been unregistered before adding bots.
         /// </summary>
-        public required HashSet<ulong> OldSessions { get; init; }
+        public required HashSet<ulong> OriginalNormalBotSessionIds { get; init; }
 
         /// <summary>
-        /// Old sessions still awaiting disconnect confirmation, stored separately from OldSessions.
+        /// Old sessions still awaiting disconnect confirmation, stored separately from OriginalNormalBotSessionIds.
         /// Removing each session updates quota and determines when replacement can be queued.
         /// </summary>
-        public required HashSet<ulong> PendingSessions { get; init; }
+        public required HashSet<ulong> AwaitingDisconnectBotSessionIds { get; init; }
 
         /// <summary>
         /// Snapshot of special bot session IDs and names, used to calculate quota and verify that the original special bots remain.
